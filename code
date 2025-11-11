@@ -1,0 +1,237 @@
+import json
+import xml.etree.ElementTree as ET
+import sys
+import io
+
+# Исправление кодировки для Windows
+if sys.platform.startswith('win'):
+    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
+    sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding='utf-8')
+
+# Базовое исключение для нашего сервиса
+class MusicServiceError(Exception):
+    pass
+
+# Основные классы
+class Artist:
+    def __init__(self, id, name, genre):
+        self.id = id
+        self.name = name
+        self.genre = genre
+    
+    def to_dict(self):
+        return {'id': self.id, 'name': self.name, 'genre': self.genre}
+
+class Track:
+    def __init__(self, id, title, artist_id, duration):
+        self.id = id
+        self.title = title
+        self.artist_id = artist_id
+        self.duration = duration  # в секундах
+
+    def to_dict(self):
+        return {'id': self.id, 'title': self.title, 'artist_id': self.artist_id, 'duration': self.duration}
+
+class User:
+    def __init__(self, id, username, email):
+        self.id = id
+        self.username = username
+        self.email = email
+        self.playlists = []
+
+    def to_dict(self):
+        return {'id': self.id, 'username': self.username, 'email': self.email, 'playlists': self.playlists}
+
+class Playlist:
+    def __init__(self, id, name, user_id):
+        self.id = id
+        self.name = name
+        self.user_id = user_id
+        self.tracks = []
+
+    def to_dict(self):
+        return {'id': self.id, 'name': self.name, 'user_id': self.user_id, 'tracks': self.tracks}
+
+# Главный класс для управления данными
+class MusicService:
+    def __init__(self):
+        self.artists = {}
+        self.tracks = {}
+        self.users = {}
+        self.playlists = {}
+        self.next_id = 1
+    
+    # CREATE - создание новых объектов
+    def create_artist(self, name, genre):
+        artist_id = self.next_id
+        self.next_id += 1
+        artist = Artist(artist_id, name, genre)
+        self.artists[artist_id] = artist
+        return artist
+    
+    def create_track(self, title, artist_id, duration):
+        if artist_id not in self.artists:
+            raise MusicServiceError("Артист не найден")
+        
+        track_id = self.next_id
+        self.next_id += 1
+        track = Track(track_id, title, artist_id, duration)
+        self.tracks[track_id] = track
+        return track
+    
+    def create_user(self, username, email):
+        user_id = self.next_id
+        self.next_id += 1
+        user = User(user_id, username, email)
+        self.users[user_id] = user
+        return user
+    
+    def create_playlist(self, name, user_id):
+        if user_id not in self.users:
+            raise MusicServiceError("Пользователь не найден")
+        
+        playlist_id = self.next_id
+        self.next_id += 1
+        playlist = Playlist(playlist_id, name, user_id)
+        self.playlists[playlist_id] = playlist
+        self.users[user_id].playlists.append(playlist_id)
+        return playlist
+    
+    # READ - получение объектов
+    def get_artist(self, artist_id):
+        return self.artists.get(artist_id)
+    
+    def get_track(self, track_id):
+        return self.tracks.get(track_id)
+    
+    # UPDATE - обновление объектов
+    def update_artist(self, artist_id, name=None, genre=None):
+        artist = self.get_artist(artist_id)
+        if not artist:
+            raise MusicServiceError("Артист не найден")
+        
+        if name: artist.name = name
+        if genre: artist.genre = genre
+        return artist
+    
+    # DELETE - удаление объектов
+    def delete_track(self, track_id):
+        if track_id not in self.tracks:
+            raise MusicServiceError("Трек не найден")
+        
+        # Удаляем трек из всех плейлистов
+        for playlist in self.playlists.values():
+            if track_id in playlist.tracks:
+                playlist.tracks.remove(track_id)
+        
+        del self.tracks[track_id]
+    
+    # Добавление трека в плейлист
+    def add_track_to_playlist(self, playlist_id, track_id):
+        playlist = self.playlists.get(playlist_id)
+        track = self.tracks.get(track_id)
+        
+        if not playlist or not track:
+            raise MusicServiceError("Плейлист или трек не найден")
+        
+        if track_id not in playlist.tracks:
+            playlist.tracks.append(track_id)
+    
+    # Работа с файлами
+    def save_to_json(self, filename):
+        data = {
+            'artists': [artist.to_dict() for artist in self.artists.values()],
+            'tracks': [track.to_dict() for track in self.tracks.values()],
+            'users': [user.to_dict() for user in self.users.values()],
+            'playlists': [playlist.to_dict() for playlist in self.playlists.values()],
+            'next_id': self.next_id
+        }
+        
+        with open(filename, 'w', encoding='utf-8') as f:
+            json.dump(data, f, indent=2, ensure_ascii=False)
+    
+    def load_from_json(self, filename):
+        with open(filename, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+        
+        # Очищаем текущие данные
+        self.artists.clear()
+        self.tracks.clear()
+        self.users.clear()
+        self.playlists.clear()
+        
+        # Загружаем artists
+        for artist_data in data['artists']:
+            artist = Artist(artist_data['id'], artist_data['name'], artist_data['genre'])
+            self.artists[artist.id] = artist
+        
+        # Загружаем tracks
+        for track_data in data['tracks']:
+            track = Track(track_data['id'], track_data['title'], track_data['artist_id'], track_data['duration'])
+            self.tracks[track.id] = track
+        
+        # Загружаем users
+        for user_data in data['users']:
+            user = User(user_data['id'], user_data['username'], user_data['email'])
+            user.playlists = user_data['playlists']
+            self.users[user.id] = user
+        
+        # Загружаем playlists
+        for playlist_data in data['playlists']:
+            playlist = Playlist(playlist_data['id'], playlist_data['name'], playlist_data['user_id'])
+            playlist.tracks = playlist_data['tracks']
+            self.playlists[playlist.id] = playlist
+        
+        self.next_id = data['next_id']
+    
+    def save_to_xml(self, filename):
+        root = ET.Element('MusicService')
+        
+        # Добавляем artists
+        artists_elem = ET.SubElement(root, 'Artists')
+        for artist in self.artists.values():
+            artist_elem = ET.SubElement(artists_elem, 'Artist')
+            for key, value in artist.to_dict().items():
+                elem = ET.SubElement(artist_elem, key)
+                elem.text = str(value)
+        
+        # Сохраняем в файл
+        tree = ET.ElementTree(root)
+        tree.write(filename, encoding='utf-8', xml_declaration=True)
+    
+    def display_info(self):
+        print(f"\n=== Музыкальный сервис ===")
+        print(f"Артисты: {len(self.artists)}")
+        print(f"Треки: {len(self.tracks)}")
+        print(f"Пользователи: {len(self.users)}")
+        print(f"Плейлисты: {len(self.playlists)}")
+
+# Демонстрация работы
+def main():
+    service = MusicService()
+    
+    try:
+        # Создаем тестовые данные
+        artist = service.create_artist("SALUKI", "hip-hop")
+        track1 = service.create_track("Огней", artist.id, 182)
+        track2 = service.create_track("Ведьма", artist.id, 227)
+        
+        user = service.create_user("igor", "igor@yandex.ru")
+        playlist = service.create_playlist("Любимые треки", user.id)
+        
+        service.add_track_to_playlist(playlist.id, track1.id)
+        service.add_track_to_playlist(playlist.id, track2.id)
+        
+        # Сохраняем и загружаем данные
+        service.save_to_json("music.json")
+        service.save_to_xml("music.xml")
+        
+        service.display_info()
+        
+        print("\nДанные успешно сохранены!")
+        
+    except MusicServiceError as e:
+        print(f"Ошибка: {e}")
+
+if __name__ == "__main__":
+    main()
